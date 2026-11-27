@@ -1,9 +1,9 @@
+
 <!DOCTYPE html>
 <html lang="es">
-
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 
 <title>Mano Robótica</title>
 
@@ -19,16 +19,11 @@ window.mediapipeReady = true;
 </script>
 
 <style>
-
 body {
     font-family: Arial;
     text-align: center;
     background: #eef2f7;
     padding: 15px;
-}
-
-h1 {
-    color: #172554;
 }
 
 .contenedor {
@@ -61,7 +56,6 @@ button {
     border-radius: 10px;
     text-align: left;
 }
-
 </style>
 </head>
 
@@ -71,114 +65,133 @@ button {
 
 <div class="contenedor">
 
-    <video id="camara" autoplay playsinline muted></video>
+<video id="camara" autoplay playsinline muted></video>
 
-    <br>
+<button id="activar">ACTIVAR CÁMARA</button>
 
-    <button onclick="iniciarCamara()">
-        ACTIVAR CÁMARA
-    </button>
-
-    <div id="datos">
-        Esperando reconocimiento...
-    </div>
+<div id="datos">Esperando reconocimiento...</div>
 
 </div>
 
 <script>
-
 const video = document.getElementById("camara");
 const datos = document.getElementById("datos");
+const boton = document.getElementById("activar");
+
+// IP del ESP32
+const ESP32 = "http://192.168.4.1";
 
 let detector = null;
 let camaraActiva = false;
+let ultimoEnvio = 0;
+let ultimoValor = "";
+
+function distancia(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+// Devuelve 180 si el dedo está extendido y 0 si está cerrado
+function dedoAbierto(mano, punta, articulacion, base) {
+    return distancia(mano[punta], mano[base]) >
+           distancia(mano[articulacion], mano[base]) * 1.12;
+}
+
+function reconocerDedos(mano) {
+
+    // Pulgar
+    const pulgarAbierto =
+        distancia(mano[4], mano[0]) >
+        distancia(mano[3], mano[0]) * 1.12;
+
+    const valores = [
+        pulgarAbierto ? 180 : 0,
+        dedoAbierto(mano, 8, 6, 5) ? 180 : 0,
+        dedoAbierto(mano, 12, 10, 9) ? 180 : 0,
+        dedoAbierto(mano, 16, 14, 13) ? 180 : 0,
+        dedoAbierto(mano, 20, 18, 17) ? 180 : 0
+    ];
+
+    return valores;
+}
+
+// Enviar movimientos al ESP32
+async function enviarMovimientos(valores) {
+
+    const cadena = valores.join(",");
+
+    // No repetir valores iguales
+    if (cadena === ultimoValor) return;
+
+    ultimoValor = cadena;
+
+    const url = ESP32 + "/datos?" + cadena;
+
+    try {
+        // GET simple para evitar una solicitud OPTIONS por CORS
+        // El navegador aún puede bloquear HTTP desde HTTPS.
+        await fetch(url, {
+            method: "GET",
+            mode: "no-cors",
+            cache: "no-store"
+        });
+
+        datos.dataset.envio = "solicitado";
+
+    } catch (error) {
+        console.error("Error de comunicación:", error);
+        datos.dataset.envio = "error";
+    }
+}
 
 async function iniciarCamara() {
 
     try {
-
-        datos.innerHTML = "Comprobando cámara...";
-
-        console.log(
-            "Protocolo seguro:",
-            window.isSecureContext
-        );
-
-        console.log(
-            "Camara disponible:",
-            !!navigator.mediaDevices
-        );
-
-        if (!window.isSecureContext) {
-            throw new Error(
-                "La página necesita HTTPS para acceder a la cámara."
-            );
-        }
+        datos.innerHTML = "Solicitando cámara...";
 
         if (!navigator.mediaDevices) {
-            throw new Error(
-                "El navegador no permite acceder a la cámara."
-            );
+            throw new Error("Cámara no disponible");
         }
 
-        datos.innerHTML = "Solicitando permiso de cámara...";
-
-        const stream =
-            await navigator.mediaDevices.getUserMedia({
-                video: {
-                    facingMode: "user"
-                },
-                audio: false
-            });
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user" },
+            audio: false
+        });
 
         video.srcObject = stream;
-
         await video.play();
 
         datos.innerHTML = "Cargando reconocimiento...";
 
         while (!window.mediapipeReady) {
-            await new Promise(resolve =>
-                setTimeout(resolve, 100)
-            );
+            await new Promise(resolve => setTimeout(resolve, 100));
         }
 
-        const vision =
-            await window.FilesetResolver.forVisionTasks(
-                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
-            );
+        const vision = await window.FilesetResolver.forVisionTasks(
+            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+        );
 
-        detector =
-            await window.HandLandmarker.createFromOptions(
-                vision,
-                {
-                    baseOptions: {
-                        modelAssetPath:
-                        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
-                    },
-
-                    runningMode: "VIDEO",
-                    numHands: 1
-                }
-            );
+        detector = await window.HandLandmarker.createFromOptions(
+            vision,
+            {
+                baseOptions: {
+                    modelAssetPath:
+                    "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+                },
+                runningMode: "VIDEO",
+                numHands: 1
+            }
+        );
 
         camaraActiva = true;
-
         datos.innerHTML = "Cámara activa. Muestra tu mano.";
 
         detectarMano();
 
     } catch (error) {
-
         console.error(error);
-
-        datos.innerHTML =
-            "Error: " + error.name +
-            "<br>" + error.message;
-
+        datos.innerHTML = "Error: " + error.message;
     }
 }
-
 
 function detectarMano() {
 
@@ -194,36 +207,44 @@ function detectarMano() {
         if (resultado.landmarks.length > 0) {
 
             const mano = resultado.landmarks[0];
+            const valores = reconocerDedos(mano);
 
-            const dedos = {
-                Pulgar: mano[4],
-                Indice: mano[8],
-                Medio: mano[12],
-                Anular: mano[16],
-                Menique: mano[20]
-            };
+            const nombres = [
+                "Pulgar",
+                "Índice",
+                "Medio",
+                "Anular",
+                "Meñique"
+            ];
 
-            datos.innerHTML = `
-                <b>MANO DETECTADA</b>
+            datos.innerHTML = "<b>MANO DETECTADA</b>";
 
-                <p>Pulgar: ${dedos.Pulgar.y.toFixed(2)}</p>
-                <p>Índice: ${dedos.Indice.y.toFixed(2)}</p>
-                <p>Medio: ${dedos.Medio.y.toFixed(2)}</p>
-                <p>Anular: ${dedos.Anular.y.toFixed(2)}</p>
-                <p>Meñique: ${dedos.Menique.y.toFixed(2)}</p>
-            `;
+            nombres.forEach((nombre, i) => {
+                datos.innerHTML +=
+                    `<p>${nombre}: ${valores[i] === 180 ? "Abierto" : "Cerrado"}</p>`;
+            });
+
+            datos.innerHTML +=
+                `<p>Valores: ${valores.join(", ")}</p>`;
+
+            const ahora = performance.now();
+
+            // Enviar como máximo cada 150 ms
+            if (ahora - ultimoEnvio > 150) {
+                ultimoEnvio = ahora;
+                enviarMovimientos(valores);
+            }
 
         } else {
-
             datos.innerHTML = "No se detecta ninguna mano.";
-
         }
     }
 
     requestAnimationFrame(detectarMano);
 }
 
-</script>
+boton.addEventListener("click", iniciarCamara);
 
+</script>
 </body>
 </html>
