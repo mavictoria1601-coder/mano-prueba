@@ -89,12 +89,20 @@ let detector = null;
 let camaraActiva = false;
 let ultimoEnvio = 0;
 let ultimoValor = "";
+let enviando = false;
+
+// DISTANCIA ENTRE PUNTOS
 
 function distancia(a, b) {
-    return Math.hypot(a.x - b.x, a.y - b.y);
+
+    return Math.hypot(
+        a.x - b.x,
+        a.y - b.y
+    );
+
 }
 
-// Reconocer dedos
+// RECONOCER DEDOS
 
 function dedoAbierto(mano, punta, articulacion, base) {
 
@@ -125,41 +133,64 @@ function reconocerDedos(mano) {
 
 }
 
-// Enviar movimientos al ESP32
+// ENVIAR AL ESP32
 
-async function enviarMovimientos(valores) {
+function enviarMovimientos(valores) {
 
     const cadena = valores.join(",");
 
-    if (cadena === ultimoValor) return;
+    if (cadena === ultimoValor || enviando) {
+        return;
+    }
 
     ultimoValor = cadena;
+    enviando = true;
 
     const url = ESP32 + "/datos?" + cadena;
 
-    try {
+    const peticion = new XMLHttpRequest();
 
-        await fetch(url, {
-            method: "GET",
-            mode: "no-cors",
-            cache: "no-store"
-        });
+    peticion.open("GET", url, true);
 
-        datos.dataset.envio = "solicitado";
+    peticion.timeout = 3000;
 
-        console.log("Movimientos enviados:", cadena);
+    peticion.onload = function() {
 
-    } catch (error) {
+        console.log("ESP32 recibió:", cadena);
 
-        console.error("Error de comunicación:", error);
+        datos.dataset.envio = "OK";
 
-        datos.dataset.envio = "error";
+        enviando = false;
 
-    }
+    };
+
+    peticion.onerror = function() {
+
+        console.error("Error de comunicación con ESP32");
+
+        datos.dataset.envio = "ERROR";
+
+        ultimoValor = "";
+
+        enviando = false;
+
+    };
+
+    peticion.ontimeout = function() {
+
+        console.error("Tiempo de espera agotado");
+
+        ultimoValor = "";
+
+        enviando = false;
+
+    };
+
+    peticion.send();
 
 }
 
-// Activar cámara
+// INICIAR CÁMARA
 
 async function iniciarCamara() {
 
@@ -167,9 +198,18 @@ async function iniciarCamara() {
 
         datos.innerHTML = "Solicitando cámara...";
 
+        if (!navigator.mediaDevices) {
+
+            throw new Error("Cámara no disponible. Abre la página desde localhost o HTTPS.");
+
+        }
+
         const stream = await navigator.mediaDevices.getUserMedia({
+
             video: { facingMode: "user" },
+
             audio: false
+
         });
 
         video.srcObject = stream;
@@ -195,13 +235,18 @@ async function iniciarCamara() {
             await window.HandLandmarker.createFromOptions(
                 vision,
                 {
+
                     baseOptions: {
+
                         modelAssetPath:
                         "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+
                     },
 
                     runningMode: "VIDEO",
+
                     numHands: 1
+
                 }
             );
 
@@ -221,7 +266,7 @@ async function iniciarCamara() {
 
 }
 
-// Detectar movimientos
+// DETECTAR MOVIMIENTOS
 
 function detectarMano() {
 
@@ -241,11 +286,13 @@ function detectarMano() {
             const valores = reconocerDedos(mano);
 
             const nombres = [
+
                 "Pulgar",
                 "Índice",
                 "Medio",
                 "Anular",
                 "Meñique"
+
             ];
 
             datos.innerHTML = "<b>MANO DETECTADA</b>";
@@ -262,9 +309,14 @@ function detectarMano() {
             datos.innerHTML +=
                 `<p>Valores: ${valores.join(", ")}</p>`;
 
+            datos.innerHTML +=
+                `<p>Comunicación: ${
+                    datos.dataset.envio || "Esperando envío"
+                }</p>`;
+
             const ahora = performance.now();
 
-            if (ahora - ultimoEnvio > 150) {
+            if (ahora - ultimoEnvio > 200) {
 
                 ultimoEnvio = ahora;
 
