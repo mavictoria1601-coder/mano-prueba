@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Mano Robótica</title>
+
+<script type="module">
+import {
+    HandLandmarker,
+    FilesetResolver
+} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+window.HandLandmarker = HandLandmarker;
+window.FilesetResolver = FilesetResolver;
+window.mediapipeReady = true;
+</script>
+
+<style>
+
+body {
+    font-family: Arial;
+    text-align: center;
+    background: #eef2f7;
+    padding: 15px;
+}
+
+h1 {
+    color: #172554;
+}
+
+.contenedor {
+    background: white;
+    padding: 15px;
+    border-radius: 15px;
+    max-width: 450px;
+    margin: auto;
+}
+
+video {
+    width: 100%;
+    border-radius: 12px;
+    transform: scaleX(-1);
+}
+
+button {
+    padding: 14px 22px;
+    background: #2563eb;
+    color: white;
+    border: none;
+    border-radius: 10px;
+    margin: 12px;
+    font-size: 16px;
+}
+
+#datos {
+    background: #eef2f7;
+    padding: 12px;
+    border-radius: 10px;
+    text-align: left;
+}
+
+</style>
+</head>
+
+<body>
+
+<h1>MANO ROBÓTICA</h1>
+
+<div class="contenedor">
+
+    <video id="camara" autoplay playsinline muted></video>
+
+    <br>
+
+    <button onclick="iniciarCamara()">
+        ACTIVAR CÁMARA
+    </button>
+
+    <div id="datos">
+        Esperando reconocimiento...
+    </div>
+
+</div>
+
+<script>
+
+const video = document.getElementById("camara");
+const datos = document.getElementById("datos");
+
+let detector = null;
+let camaraActiva = false;
+
+async function iniciarCamara() {
+
+    try {
+
+        datos.innerHTML = "Comprobando cámara...";
+
+        console.log(
+            "Protocolo seguro:",
+            window.isSecureContext
+        );
+
+        console.log(
+            "Camara disponible:",
+            !!navigator.mediaDevices
+        );
+
+        if (!window.isSecureContext) {
+            throw new Error(
+                "La página necesita HTTPS para acceder a la cámara."
+            );
+        }
+
+        if (!navigator.mediaDevices) {
+            throw new Error(
+                "El navegador no permite acceder a la cámara."
+            );
+        }
+
+        datos.innerHTML = "Solicitando permiso de cámara...";
+
+        const stream =
+            await navigator.mediaDevices.getUserMedia({
+                video: {
+                    facingMode: "user"
+                },
+                audio: false
+            });
+
+        video.srcObject = stream;
+
+        await video.play();
+
+        datos.innerHTML = "Cargando reconocimiento...";
+
+        while (!window.mediapipeReady) {
+            await new Promise(resolve =>
+                setTimeout(resolve, 100)
+            );
+        }
+
+        const vision =
+            await window.FilesetResolver.forVisionTasks(
+                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+            );
+
+        detector =
+            await window.HandLandmarker.createFromOptions(
+                vision,
+                {
+                    baseOptions: {
+                        modelAssetPath:
+                        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+                    },
+
+                    runningMode: "VIDEO",
+                    numHands: 1
+                }
+            );
+
+        camaraActiva = true;
+
+        datos.innerHTML = "Cámara activa. Muestra tu mano.";
+
+        detectarMano();
+
+    } catch (error) {
+
+        console.error(error);
+
+        datos.innerHTML =
+            "Error: " + error.name +
+            "<br>" + error.message;
+
+    }
+}
+
+
+function detectarMano() {
+
+    if (!camaraActiva) return;
+
+    if (video.readyState >= 2 && detector) {
+
+        const resultado = detector.detectForVideo(
+            video,
+            performance.now()
+        );
+
+        if (resultado.landmarks.length > 0) {
+
+            const mano = resultado.landmarks[0];
+
+            const dedos = {
+                Pulgar: mano[4],
+                Indice: mano[8],
+                Medio: mano[12],
+                Anular: mano[16],
+                Menique: mano[20]
+            };
+
+            datos.innerHTML = `
+                <b>MANO DETECTADA</b>
+
+                <p>Pulgar: ${dedos.Pulgar.y.toFixed(2)}</p>
+                <p>Índice: ${dedos.Indice.y.toFixed(2)}</p>
+                <p>Medio: ${dedos.Medio.y.toFixed(2)}</p>
+                <p>Anular: ${dedos.Anular.y.toFixed(2)}</p>
+                <p>Meñique: ${dedos.Menique.y.toFixed(2)}</p>
+            `;
+
+        } else {
+
+            datos.innerHTML = "No se detecta ninguna mano.";
+
+        }
+    }
+
+    requestAnimationFrame(detectarMano);
+}
+
+</script>
+
+</body>
+</html>
